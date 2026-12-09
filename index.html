@@ -197,6 +197,10 @@ table.matrix thead th{background:var(--ink);color:#fff;font-weight:600;position:
 table.matrix td.wname{text-align:left;font-weight:700;font-size:13px}
 table.matrix td.wname small{display:block;font-weight:400;color:var(--steel);font-size:11px}
 table.matrix tr:last-child td{border-bottom:none}
+.mf{margin-top:6px;display:flex;flex-direction:column;gap:4px}
+.mf-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
+.mf-p{color:var(--steel);font-weight:700}
+.mf-add{font-size:12px;padding:3px 6px;border:1px dashed var(--line);border-radius:6px;background:#fff;color:var(--steel)}
 .legend{display:flex;gap:14px;flex-wrap:wrap;margin:12px 2px;font-size:12px;color:var(--steel)}
 .legend .lg{display:flex;align-items:center;gap:6px}
 .tcell{display:flex;flex-direction:column;align-items:center;gap:2px;line-height:1.1}
@@ -1076,10 +1080,23 @@ function lvChip(lv){ return lv?`<span class="lv-chip" style="color:${LV_META[lv]
 /* ═══ 평가 데이터 헬퍼 ═══ */
 function latestEval(wid,type,opt){
   opt=opt||{};
-  return DB.evals.filter(e=>e.workerId===wid&&e.type===type&&e.year===YEAR
+  const list=DB.evals.filter(e=>e.workerId===wid&&e.type===type&&e.year===YEAR
       &&(!opt.proc||e.proc===opt.proc)
       &&(type!=='skill'||!opt.quarter||e.quarter===opt.quarter))
-    .sort((a,b)=>(b.updated||'').localeCompare(a.updated||''))[0]||null;
+    .sort((a,b)=>(b.updated||'').localeCompare(a.updated||''));
+  if(type==='skill'&&opt.quarter&&!opt.proc&&list.length>1){
+    const wk=DB.workers.find(x=>x.id===wid); const own=wk&&list.find(e=>e.proc===wk.proc);
+    if(own)return own;
+  }
+  return list[0]||null;
+}
+// 같은 분기 다른 공정(다기능) 숙련도 평가 목록
+function extraSkillEvals(wid,q){
+  const main=latestEval(wid,'skill',{quarter:q}); if(!main)return [];
+  const seen={}; seen[main.proc]=1;
+  return DB.evals.filter(e=>e.workerId===wid&&e.type==='skill'&&e.year===YEAR&&e.quarter===q&&e.proc!==main.proc)
+    .sort((a,b)=>(b.updated||'').localeCompare(a.updated||''))
+    .filter(e=>seen[e.proc]?false:(seen[e.proc]=1));
 }
 const SKILL_FLAT=SKILL_GROUPS.flatMap(g=>g.items);
 function skillTotal(ans){ return ans.reduce((s,a)=> s+(typeof a==='number'?a:0),0); }
@@ -1168,8 +1185,19 @@ function renderWorkerList(){
         actBtn=`<button class="btn btn-dark btn-sm" onclick="startEval('${wk.id}')">${st==='draft'?'이어서':st==='approved'?'재평가':'평가 시작'}</button>`;
       }
     }
+    let multi='';
+    if(LIST_MODE==='skill'){
+      const BD={draft:'<span class="badge draft">작성중</span>',submitted:'<span class="badge submitted">승인대기</span>',approved:'<span class="badge approved">승인완료</span>'};
+      const ex=extraSkillEvals(wk.id,CUR_Q);
+      multi=ex.map(e=>`<div class="mf-row"><span class="mf-p">다기능 · ${esc(e.proc)}</span>${BD[e.status]||''}${e.status==='approved'?` <b>Lv${e.overall}</b> <small>${e.score}</small>`:''}
+        ${e.status!=='draft'?`<button class="btn btn-ghost btn-sm" onclick="openReport('${e.id}')">평가서</button>`:''}
+        ${e.status!=='submitted'&&canEvaluate()?`<button class="btn btn-dark btn-sm" onclick="startEval('${wk.id}','${esc(e.proc)}')">${e.status==='draft'?'이어서':'재평가'}</button>`:''}</div>`).join('');
+      const mainP=ev?ev.proc:wk.proc, used=[mainP].concat(ex.map(e=>e.proc));
+      const rest=PROCESSES.filter(p=>!used.includes(p));
+      if(rest.length&&canEvaluate()&&ev)multi+=`<div class="mf-row"><select class="mf-add" onchange="if(this.value)startEval('${wk.id}',this.value)"><option value="">+ 다기능(타공정) 평가 추가</option>${rest.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('')}</select></div>`;
+    }
     html+=`<div class="worker-row">${extra}
-      <div class="info"><b>${esc(wk.name)}</b><small>${esc(wk.emp)} · ${esc(wk.line)} · ${esc(wk.proc)}</small></div>
+      <div class="info"><b>${esc(wk.name)}</b><small>${esc(wk.emp)} · ${esc(wk.line)} · ${esc(ev?ev.proc:wk.proc)}</small>${multi?`<div class="mf">${multi}</div>`:''}</div>
       <div class="acts">${badge}
         ${ev&&ev.status!=='draft'?`<button class="btn btn-ghost btn-sm" onclick="openReport('${ev.id}')">평가서</button>`:''}
         ${actBtn}
@@ -1217,10 +1245,11 @@ function jumpFilter(st){ document.getElementById('fStatus').value=st==='none'?'n
 /* ═══ 전 분기 점수 불러오기 ═══
    새 평가 시작 시 직전 승인 평가 점수를 미리 채움 → 평가자가 현장 확인 후 달라진 항목만 수정
    (같은 분기 재평가면 그 분기 승인 점수를 불러옴) */
-function prevSkillEval(wid,q,y){
+function prevSkillEval(wid,q,y,proc){
   const qi=QUARTERS.indexOf(q);
-  const c=DB.evals.filter(e=>e.type==='skill'&&e.workerId===wid&&e.status==='approved'&&Array.isArray(e.ans)
+  let c=DB.evals.filter(e=>e.type==='skill'&&e.workerId===wid&&e.status==='approved'&&Array.isArray(e.ans)
     &&(Number(e.year)<y||(Number(e.year)===y&&QUARTERS.indexOf(e.quarter)<=qi)));
+  if(proc&&c.some(e=>e.proc===proc))c=c.filter(e=>e.proc===proc);
   c.sort((a,b)=>(b.year-a.year)||(QUARTERS.indexOf(b.quarter)-QUARTERS.indexOf(a.quarter))||((b.updated||'')>(a.updated||'')?1:-1));
   return c[0]||null;
 }
@@ -1231,19 +1260,20 @@ function clearPrefill(){
   curEval.comment=''; curEval.commentAuto=undefined;
   curEval.updated=new Date().toISOString(); save(false); renderSkillForm();
 }
-function startEval(wid){
+function startEval(wid,proc){
   if(!canEvaluate())return toast('평가는 강창구·김상기·강병주만 가능합니다');
   { const w0=DB.workers.find(x=>x.id===wid);
     if(LIST_MODE==='skill'&&w0&&!isTarget(w0,CUR_Q)&&!latestEval(wid,'skill',{quarter:CUR_Q}))
       return toast(`${w0.name}: 입사일(${ymdLocal(hireDate(w0))})이 ${Q_LABEL[CUR_Q]} 평가일 이후라 대상이 아닙니다`); }
   const wk=DB.workers.find(x=>x.id===wid);
-  let ev=DB.evals.find(e=>e.workerId===wid&&e.type===LIST_MODE&&e.year===YEAR&&e.status==='draft'&&(LIST_MODE!=='skill'||e.quarter===CUR_Q));
+  if(LIST_MODE==='skill'&&!proc){ const m=latestEval(wid,'skill',{quarter:CUR_Q}); proc=m?m.proc:wk.proc; }
+  let ev=DB.evals.find(e=>e.workerId===wid&&e.type===LIST_MODE&&e.year===YEAR&&e.status==='draft'&&(LIST_MODE!=='skill'||(e.quarter===CUR_Q&&e.proc===proc)));
   if(!ev){
     if(LIST_MODE==='skill'){
-      ev={id:'S'+Date.now(),type:'skill',workerId:wid,year:YEAR,quarter:CUR_Q,proc:wk.proc,
+      ev={id:'S'+Date.now(),type:'skill',workerId:wid,year:YEAR,quarter:CUR_Q,proc:proc,
           ans:Array(SKILL_FLAT.length).fill(null),score:null,overall:null,
           status:'draft',evaluator:ME.name,evalDate:null,approver:null,approveDate:null,comment:'',updated:new Date().toISOString()};
-      const pv=prevSkillEval(wid,CUR_Q,YEAR);
+      const pv=prevSkillEval(wid,CUR_Q,YEAR,proc);
       if(pv){
         ev.ans=SKILL_FLAT.map((it,i)=>{ const a=pv.ans[i]; return typeof a==='number'?Math.min(a,it.opts[0][1]):null; });
         ev.prev={id:pv.id,year:Number(pv.year),quarter:pv.quarter,score:pv.score,ans:ev.ans.slice()}; ev.sv=2;
@@ -1301,7 +1331,7 @@ function renderSkillForm(){
   const done=skillDone(ev.ans), score=skillTotal(ev.ans), lv=done?skillLevel(score):0;
   document.getElementById('view-form').innerHTML=`
     <div class="eval-head"><b>${esc(wk.name)}</b> <span style="font-size:13px;color:#cfe0f0">${esc(wk.emp)}</span>
-      <div class="meta">${esc(wk.line)} · ${esc(wk.proc)} · ${YEAR}년 ${Q_LABEL[ev.quarter]||''} 숙련도 평가 · 평가자 ${esc(ev.evaluator)}</div></div>
+      <div class="meta">${esc(wk.line)} · 평가공정 <b>${esc(ev.proc||wk.proc)}</b>${ev.proc&&ev.proc!==wk.proc?' (다기능)':''} · ${YEAR}년 ${Q_LABEL[ev.quarter]||''} 숙련도 평가 · 평가자 ${esc(ev.evaluator)}</div></div>
     ${ev.prev?`<div class="prefill-note">📋 <b>${ev.prev.year}년 ${Q_LABEL[ev.prev.quarter]} 평가(${ev.prev.score}점)</b> 점수를 불러왔습니다. 현장 확인 후 <b>달라진 항목만</b> 수정하세요.
       <span class="pf-chg">변경 ${ev.ans.filter((a,i)=>a!==ev.prev.ans[i]).length}개 항목</span>
       <button type="button" class="cm-re" onclick="clearPrefill()">빈 양식으로 시작</button></div>`:''}
