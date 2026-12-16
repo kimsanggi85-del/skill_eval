@@ -1301,7 +1301,7 @@ function renderSkillForm(){
   const done=skillDone(ev.ans), score=skillTotal(ev.ans), lv=done?skillLevel(score):0;
   document.getElementById('view-form').innerHTML=`
     <div class="eval-head"><b>${esc(wk.name)}</b> <span style="font-size:13px;color:#cfe0f0">${esc(wk.emp)}</span>
-      <div class="meta">${esc(wk.line)} · ${esc(wk.proc)} · ${YEAR}년 ${Q_LABEL[ev.quarter]||''} 숙련도 평가 · 평가자 ${esc(ev.evaluator)}</div></div>
+      <div class="meta">${esc(wk.line)} · ${esc(wk.proc)} · ${ev.year||YEAR}년 ${Q_LABEL[ev.quarter]||''} 숙련도 평가 · 평가자 ${esc(ev.evaluator)}</div></div>
     ${ev.prev?`<div class="prefill-note">📋 <b>${ev.prev.year}년 ${Q_LABEL[ev.prev.quarter]} 평가(${ev.prev.score}점)</b> 점수를 불러왔습니다. 현장 확인 후 <b>달라진 항목만</b> 수정하세요.
       <span class="pf-chg">변경 ${ev.ans.filter((a,i)=>a!==ev.prev.ans[i]).length}개 항목</span>
       <button type="button" class="cm-re" onclick="clearPrefill()">빈 양식으로 시작</button></div>`:''}
@@ -1339,7 +1339,7 @@ function renderObsForm(step){
   else { bodyHtml=reobsHtml(ev); }
   document.getElementById('view-form').innerHTML=`
     <div class="eval-head"><b>${esc(wk.name)}</b> <span style="font-size:13px;color:#cfe0f0">${esc(wk.emp)}</span>
-      <div class="meta">${esc(wk.line)} · ${esc(wk.proc)} · ${YEAR}년 작업관찰 평가 · 평가자 ${esc(ev.evaluator)}</div>
+      <div class="meta">${esc(wk.line)} · ${esc(wk.proc)} · ${ev.year||YEAR}년 작업관찰 평가 · 평가자 ${esc(ev.evaluator)}</div>
       <div style="margin-top:8px"><span class="badge ${st.cls==='none'?'none':st.cls==='rel'?'approved':st.cls==='obs'?'submitted':'draft'}">${esc(st.label)}</span></div></div>
     ${tabs}${bodyHtml}
     <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:8px" onclick="showView('view-eval')">← 목록으로</button>`;
@@ -1475,7 +1475,7 @@ function openReport(id){
       rows+=`<tr><td colspan="3" style="text-align:left;background:var(--amber-soft);font-weight:700">${esc(grp.g)}</td></tr>`;
       grp.items.forEach(it=>{const a=ev.ans[idx]; const gi=idx; rows+=`<tr><td style="text-align:left">${esc(it.q)}</td><td>${a!=null?esc(itemGrade(gi,a)):'-'}</td><td><b>${a!=null?a:'-'}</b> <span class="muted">/ ${itemMax(gi)}</span></td></tr>`; idx++;});
     });
-    inner=`<h3>숙련도 평가서 <span class="muted">(${YEAR}년 ${Q_LABEL[ev.quarter]||''})</span></h3><div class="report-box">
+    inner=`<h3>숙련도 평가서 <span class="muted">(${ev.year||YEAR}년 ${Q_LABEL[ev.quarter]||''})</span></h3><div class="report-box">
       <table><tr><th>성명</th><td>${esc(wk.name)}</td><th>사번</th><td>${esc(wk.emp)}</td></tr>
       <tr><th>라인/공정</th><td>${esc(wk.line)} / ${esc(ev.proc)}</td><th>평가일</th><td>${ev.evalDate||'-'}</td></tr></table>
       <table><tr><th style="text-align:left">평가 항목</th><th style="width:130px">판정</th><th style="width:50px">배점</th></tr>${rows}
@@ -1487,7 +1487,7 @@ function openReport(id){
     const c=ev.result||obsCount(ev.marks);
     let rows=OBS_ITEMS.map((it,i)=>`<tr><td style="text-align:left">${i+1}. ${esc(it.q)}</td>${ev.marks[i].map(v=>`<td>${v==='H'?'상':v==='M'?'중':v==='L'?'하':'-'}</td>`).join('')}</tr>`).join('');
     const os=obsState(ev);
-    inner=`<h3>작업관찰 평가서 <span class="muted">(${YEAR}년도)</span></h3><div class="report-box">
+    inner=`<h3>작업관찰 평가서 <span class="muted">(${ev.year||YEAR}년도)</span></h3><div class="report-box">
       <table><tr><th>성명</th><td>${esc(wk.name)}</td><th>사번</th><td>${esc(wk.emp)}</td></tr>
       <tr><th>라인/공정</th><td>${esc(wk.line)} / ${esc(ev.proc)}</td><th>현재 상태</th><td><b>${esc(os.label)}</b></td></tr></table>
       <p style="margin:6px 0 2px;font-weight:700">① 초기 관찰</p>
@@ -1554,11 +1554,13 @@ function renderDash(){
     data:{labels:['Lv.1 초보자','Lv.2 보통','Lv.3 잘함','Lv.4 지도가능'],
       datasets:[{data:dist,backgroundColor:['#d64545','#e8940a','#3f9142','#1f5fa8'],borderRadius:6}]},
     options:{plugins:{legend:{display:false}},maintainAspectRatio:false,scales:{y:{beginAtZero:true,ticks:{stepSize:1}}}}}); }
-  const pend=DB.evals.filter(e=>e.status==='submitted'&&e.year===YEAR);
+  /* 연도 무관 — 12월(4분기)에 제출하고 1월에 승인하는 건도 승인 대기에 남도록 */
+  const pend=DB.evals.filter(e=>e.status==='submitted');
   document.getElementById('pendCnt').textContent=pend.length+'건';
   document.getElementById('approveList').innerHTML=pend.length?pend.map(e=>{
     const wk=DB.workers.find(x=>x.id===e.workerId);
-    const desc=e.type==='skill'?`숙련도 ${Q_LABEL[e.quarter]||''} · ${e.score}점 · Lv.${e.overall}`:`작업관찰 · ${e.result?e.result.round+'차':''}`;
+    const yl=Number(e.year)!==YEAR?`${e.year}년 `:'';
+    const desc=e.type==='skill'?`숙련도 ${yl}${Q_LABEL[e.quarter]||''} · ${e.score}점 · Lv.${e.overall}`:`작업관찰 ${yl}· ${e.result?e.result.round+'차':''}`;
     return `<div class="approve-row"><div class="info"><b>${esc(wk.name)}</b>
       <small>${esc(wk.line)} · ${desc} · 평가자 ${esc(e.evaluator)}</small></div>
       <button class="btn btn-ghost btn-sm" onclick="openReport('${e.id}')">보기</button>
