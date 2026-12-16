@@ -1751,6 +1751,23 @@ function refreshAll(){
 })();
 
 
+/* 12월부터 내년 연간 평가일정 미리 표시 (데이터는 만들지 않음) */
+function nextYearSched(now){
+  if(now.getMonth()!==11) return '';
+  const ny=now.getFullYear()+1;
+  const cards=QUARTERS.map(q=>{
+    const d=new Date(ny+'-'+EVAL_SCHEDULE[q]+'T00:00:00'), dd=Math.round((d-now)/86400000);
+    const total=targetsOf(q,ny).length;
+    return `<div class="led-q wait">
+      <div class="lq-name">${Q_LABEL[q]}</div>
+      <div class="lq-date">${ny}.${EVAL_SCHEDULE[q].replace('-','.')}</div>
+      <div class="lq-st">예정 (D-${dd})</div>
+      <div class="lq-bar"><i style="width:0%"></i></div>
+      <div class="lq-n">대상 ${total}명</div>
+    </div>`;
+  }).join('');
+  return `<h3 class="led-h">${ny}년 평가일정 <span class="muted" style="font-weight:600">· 예정</span></h3><div class="led-sched">${cards}</div>`;
+}
 /* ═══ 평가 관리대장 ═══ */
 function renderLedger(){
   const el=document.getElementById('ledgerBoard'); if(!el)return;
@@ -1813,7 +1830,7 @@ function renderLedger(){
   const nx=nextEvalInfo();
   el.innerHTML=`
     <h3 class="led-h">연간 평가일정 <span class="muted" style="font-weight:600">· 다음 평가 ${Q_LABEL[nx.q]} D-${nx.dday}</span></h3>
-    <div class="led-sched">${schedRows}</div>
+    <div class="led-sched">${schedRows}</div>${nextYearSched(now)}
     <h3 class="led-h">작업관찰 현황 (신규자 단독작업 해제)</h3>
     <div class="layout-summary">
       <div class="ls-chip"><b style="color:var(--ok)">${oRel+oEarly}</b><span>해제 (조기 ${oEarly})</span></div>
